@@ -1,0 +1,15 @@
+{
+  "name": "sv4",
+  "version": "1.0.0",
+  "description": "Session vault for AI coding agents: inventory, hash-verified backup, and reversible quarantine pruning of agent session folders. Zero dependencies.",
+  "main": "src/sv4.js",
+  "bin": { "sv4": "src/cli.js" },
+  "scripts": {
+    "test": "node test/sv4.test.js",
+    "start": "node src/cli.js serve",
+    "scan": "node src/cli.js scan"
+  },
+  "keywords": ["ai-agent", "sessions", "backup", "claude-code", "codex", "mcp", "cleanup"],
+  "license": "MIT",
+  "engines": { "node": ">=18" }
+}
