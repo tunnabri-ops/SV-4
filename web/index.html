@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SV-4 — session vault</title>
+<style>
+  :root { color-scheme: dark; --bg:#0d1117; --panel:#161b22; --line:#30363d; --text:#e6edf3; --dim:#8b949e; --accent:#3fb950; --warn:#d29922; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 960px; margin: 0 auto; padding: 28px 18px 60px; }
+  h1 { font-size: 28px; margin: 0 0 4px; } h1 span { color: var(--accent); }
+  .sub { color: var(--dim); margin: 0 0 22px; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:16px; }
+  h2 { font-size:16px; margin:0 0 12px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  .card { border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .card b { font-size:22px; display:block; } .card small { color:var(--dim); }
+  table { width:100%; border-collapse:collapse; font-size:13.5px; }
+  td, th { padding:7px 8px; border-bottom:1px solid var(--line); text-align:left; word-break:break-all; }
+  th { color:var(--dim); font-weight:600; }
+  label { color:var(--dim); font-size:13px; margin-right:6px; }
+  input[type=number] { width:70px; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 7px; }
+  input[type=text] { width:min(420px,100%); background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  button { background:var(--accent); color:#04140a; border:0; border-radius:8px; padding:7px 14px; font-weight:700; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
+  .mono { font-family:ui-monospace, monospace; font-size:12.5px; }
+  .warn { color:var(--warn); } .dim { color:var(--dim); }
+  code { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:2px 6px; }
+</style>
+</head>
+<body>
+<main>
+  <h1><span>SV-4</span> session vault</h1>
+  <p class="sub">Inventory and prune-plan the session folders your AI coding agents leave behind.
+  This studio is read-only — backups and quarantine moves run from the CLI, so nothing here can delete a file.</p>
+
+  <section>
+    <h2>Scan</h2>
+    <div class="row">
+      <input type="text" id="path" placeholder="Folder to scan (empty = known agent folders)">
+      <label>stale ≥ <input type="number" id="stale" value="30" min="0"> days</label>
+      <button id="scanBtn">Scan</button>
+    </div>
+    <div id="scanOut" class="dim">Press Scan.</div>
+  </section>
+
+  <section>
+    <h2>Prune plan (dry-run)</h2>
+    <div class="row">
+      <label>older than <input type="number" id="days" value="90" min="0"> days</label>
+      <label>keep newest <input type="number" id="keep" value="20" min="0"> per folder</label>
+      <button class="ghost" id="planBtn">Build plan</button>
+    </div>
+    <div id="planOut" class="dim">No plan yet. Applying a plan is a CLI step:
+      <code>sv4 prune --days 90 --keep 20 --apply --quarantine ~/sv4-quarantine</code>
+      (moves files to quarantine — never deletes — and <code>sv4 restore</code> undoes it).</div>
+  </section>
+
+  <section>
+    <h2>Known agent folders</h2>
+    <div id="agents" class="dim">Loading…</div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => n < 1024 ? n + ' B' : (n/1024**Math.min(3, Math.floor(Math.log(n)/Math.log(1024)))).toFixed(1) + ' ' + ['KB','MB','GB'][Math.min(3, Math.floor(Math.log(n)/Math.log(1024)))-1];
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pathParam = () => $('path').value.trim() ? '&path=' + encodeURIComponent($('path').value.trim()) : '';
+
+async function scan() {
+  $('scanOut').textContent = 'Scanning…';
+  const r = await fetch('/api/scan?stale=' + $('stale').value + pathParam());
+  const d = await r.json();
+  if (d.error) { $('scanOut').innerHTML = '<span class="warn">' + esc(d.error) + '</span>'; return; }
+  let html = '<div class="cards">'
+    + '<div class="card"><b>' + d.totals.files + '</b><small>files</small></div>'
+    + '<div class="card"><b>' + fmt(d.totals.bytes) + '</b><small>total size</small></div>'
+    + '<div class="card"><b>' + d.totals.staleFiles + '</b><small>stale files</small></div>'
+    + '<div class="card"><b>' + fmt(d.totals.staleBytes) + '</b><small>stale size</small></div></div>';
+  html += '<table><tr><th>Root</th><th>Files</th><th>Size</th><th>Stale</th><th>Oldest</th><th>Newest</th></tr>';
+  for (const root of d.roots) {
+    html += root.exists
+      ? '<tr><td class="mono">' + esc(root.root) + '</td><td>' + root.files + '</td><td>' + fmt(root.bytes) + '</td><td>' + root.staleFiles + ' (' + fmt(root.staleBytes) + ')</td><td>' + (root.oldest||'').slice(0,10) + '</td><td>' + (root.newest||'').slice(0,10) + '</td></tr>'
+      : '<tr><td class="mono">' + esc(root.root) + '</td><td colspan="5" class="warn">not found</td></tr>';
+  }
+  html += '</table>';
+  if (d.largest.length) {
+    html += '<h2 style="margin-top:16px">Largest files</h2><table><tr><th>Size</th><th>Age</th><th>File</th></tr>';
+    for (const f of d.largest) html += '<tr><td>' + fmt(f.size) + '</td><td>' + f.ageDays + 'd</td><td class="mono">' + esc(f.root + '/' + f.rel) + '</td></tr>';
+    html += '</table>';
+  }
+  $('scanOut').innerHTML = html;
+}
+
+async function plan() {
+  $('planOut').textContent = 'Building plan…';
+  const r = await fetch('/api/prune-plan?days=' + $('days').value + '&keep=' + $('keep').value + pathParam());
+  const d = await r.json();
+  if (d.error) { $('planOut').innerHTML = '<span class="warn">' + esc(d.error) + '</span>'; return; }
+  let html = '<p><b>' + d.totals.files + ' files · ' + fmt(d.totals.bytes) + '</b> would move to quarantine. Nothing has been moved.</p>';
+  if (d.candidates.length) {
+    html += '<table><tr><th>Size</th><th>Age</th><th>File</th></tr>';
+    for (const c of d.candidates.slice(0, 50)) html += '<tr><td>' + fmt(c.size) + '</td><td>' + c.ageDays + 'd</td><td class="mono">' + esc(c.path) + '</td></tr>';
+    html += '</table>';
+    if (d.candidates.length > 50) html += '<p class="dim">…and ' + (d.candidates.length - 50) + ' more</p>';
+  }
+  $('planOut').innerHTML = html;
+}
+
+async function agents() {
+  const d = await (await fetch('/api/agents')).json();
+  let html = '<table><tr><th>Agent</th><th>Candidate folders</th></tr>';
+  for (const a of d) {
+    html += '<tr><td>' + esc(a.label) + '</td><td class="mono">' + a.candidates.map((c) =>
+      (a.existing.includes(c) ? '✓ ' : '· ') + esc(c)).join('<br>') + '</td></tr>';
+  }
+  $('agents').innerHTML = html + '</table>';
+}
+
+$('scanBtn').onclick = scan;
+$('planBtn').onclick = plan;
+agents();
+</script>
+</body>
+</html>
